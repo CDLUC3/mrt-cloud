@@ -33,8 +33,8 @@ phases:
   build:
     on-failure: ABORT
     commands:
-    # - mvn -ntp clean install -Ddocker.skip -DskipITs -Dmaven.test.skip=true
-    - mvn -ntp clean install
+    # - mvn -B -ntp clean install -Ddocker.skip -DskipITs -Dmaven.test.skip=true
+    - mvn -B -ntp clean install
     - mvn deploy:deploy-file -Durl=${CODEARTIFACT_URL} -DrepositoryId=cdlib-uc3-mrt-uc3-mrt-java -Dfile=$(ls cloud-conf/target/mrt-cloudconf-*.jar)
     - mvn deploy:deploy-file -Durl=${CODEARTIFACT_URL} -DrepositoryId=cdlib-uc3-mrt-uc3-mrt-java -Dfile=$(ls openstack-src/target/mrt-openstackpub-*.jar)
     - mvn deploy:deploy-file -Durl=${CODEARTIFACT_URL} -DrepositoryId=cdlib-uc3-mrt-uc3-mrt-java -Dfile=$(ls s3-src/target/mrt-s3srcpub-*.jar)
