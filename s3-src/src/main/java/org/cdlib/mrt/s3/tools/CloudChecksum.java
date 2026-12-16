@@ -8,8 +8,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.ByteArrayInputStream;
+import java.security.DigestInputStream;
 import java.util.ArrayList;
 import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.Properties;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -17,7 +19,12 @@ import org.cdlib.mrt.utility.*;
 import org.cdlib.mrt.s3.service.CloudStoreInf;
 import org.cdlib.mrt.s3.service.CloudResponse;
 import org.cdlib.mrt.s3.service.NodeIO;
+import org.cdlib.mrt.s3v2.aws.AWSS3V2Cloud;
 import static org.cdlib.mrt.utility.MessageDigestValue.getAlgorithm;
+import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 /**
  *
  * @author replic
@@ -263,6 +270,42 @@ public class CloudChecksum {
         throws TException
     {
         try {
+            Digest firstDigest = digestList.get(0);
+            MessageDigestType digestType = firstDigest.type;
+            if (
+                    (digestList.size() == 1)
+                    && service instanceof AWSS3V2Cloud
+                    && digestType.name().equals("sha256")
+                )
+            {
+                System.out.println("***runComputeSha256Stream");
+                AWSS3V2Cloud serviceV2 = (AWSS3V2Cloud)service;
+                S3Client s3Client = serviceV2.getS3Client();
+                runComputeSha256Stream(s3Client, bucket, key, firstDigest);
+                return;
+            }
+            System.out.println("***NOT runComputeSha256Stream"
+                    + " - digestList.size()=" + digestList.size()
+                    + " - instance=" + (service instanceof AWSS3V2Cloud)
+                    + " - digestType.name()=" + digestType.name()
+            );
+            processOriginal();
+            
+        } catch (TException tex) {
+            throw tex;
+           
+        } catch (Exception ex) {
+            throw new TException(ex);
+            
+        } finally {
+            buf = null;
+        }
+    }
+        
+    public void processOriginal()
+        throws TException
+    {
+        try {
             long startTime = System.currentTimeMillis();
             inputSize = 0;
             int addLen;
@@ -298,7 +341,41 @@ public class CloudChecksum {
             buf = null;
         }
     }
+    
+    public void runComputeSha256Stream(S3Client s3Client, String bucket, String key, Digest digest) 
+            throws Exception {
         
+        long startTime = System.currentTimeMillis();
+        GetObjectRequest request = GetObjectRequest.builder()
+                .bucket(bucket)
+                .key(key)
+                .build();
+
+        long beginMs =  System.currentTimeMillis();
+        MessageDigest runDigest = MessageDigest.getInstance("SHA-256");
+        long fullLen = 0;
+        try (ResponseInputStream<GetObjectResponse> s3Stream = s3Client.getObject(request);
+             DigestInputStream digestStream = new DigestInputStream(s3Stream, runDigest)) {
+
+            // Drain the stream in 8KB chunks without storing the file in memory
+            byte[] buffer = new byte[8192];
+            while (true) {
+                int rLen = digestStream.read(buffer);
+                if (rLen == -1) break;
+                fullLen += rLen;
+                // DigestInputStream updates the MessageDigest automatically
+            }
+            String sha256Digest = HexFormat.of().formatHex(runDigest.digest());
+            
+            runTime = System.currentTimeMillis()-startTime;
+            inputSize = fullLen;
+            digest.algorithm = runDigest;
+            digest.checksum = sha256Digest;
+            digest.inputSize = fullLen;
+        }
+        
+    }
+    
     private int add(long start, long stop)
         throws Exception
     {
